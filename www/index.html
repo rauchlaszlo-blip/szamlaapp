@@ -97,6 +97,23 @@ function detectFourFields(text){
  if(!partner){let columns=[];for(let i=0;i<lines.length-1;i++)if(/^(?:eladó|szállító)(?:\/seller)?\s*:?\s*(?:vevő(?:\/customer)?\s*:?)?$/iu.test(lines[i])){let parts=lines[i+1].split(/\s{3,}/);if(parts.length>1)columns.push(direction==="outgoing"?parts[1]:parts[0]);else if(direction!=="outgoing"){let company=lines[i+1].match(/^.+?\b(?:Kft\.?|Zrt\.?|Bt\.?|Nyrt\.?)\b\.?/iu);if(company)columns.push(company[0])}}partner=unique(columns)}
  let due=after(/(?:fizetési\s+határidő(?:\s*\/\s*payment\s+due)?|fizetési\s+határnap|esedékesség|due\s+date|payment\s+due)(?=$|[^\p{L}\p{N}])/iu,normalizeOcrDate);
  let amount=after(/(?:fizetendő\s+(?:(?:bruttó\s+)?(?:végösszeg|összeg)|összesen(?:\s*\/\s*total\s+amount)?)|összesen\s+fizetendő|bruttó\s+(?:végösszeg|összesen|összeg)|amount\s+due|total\s+gross|grand\s+total)(?=$|[^\p{L}\p{N}])/iu,invoiceAmount);
+
+ // Arval's layout places invoice identifiers and collection date in the footer.
+ // Restrict this fallback to the issuer's tax identity and brand.
+ const documentText=lines.join("\n");
+ if(/12949115\s*-\s*2\s*-\s*44|HU\s*12949115/i.test(documentText)&&/arval/i.test(documentText)){
+  if(!number)number=unique([...documentText.matchAll(/(?:^|\n)\s*Számla:\s*([A-Z0-9/_-]+)\s*\/\s*Ügyfél:/giu)].map(m=>m[1]));
+  if(!amount)amount=after(/Számla\s+ÁFÁ-val\s+növelt\s+összege\s*:/iu,invoiceAmount);
+  if(!due){
+   let collection=documentText.match(/bankszámlájáról\s+(20\d{2}[.\/-]\d{1,2}[.\/-]\d{1,2})\.?-n\s+vagy\s+az\s+azt\s+következő\s+banki\s+napon\s+emeljük\s+le/iu);
+   if(collection)due=normalizeOcrDate(collection[1]);
+  }
+  if(!partner&&direction!=="outgoing"){
+   let issuer=documentText.match(/Arval\s+Magyarország\s+Kft\.?/iu);
+   if(issuer)partner=issuer[0].trim();
+  }
+ }
+
  return{partner,number,due,amount}
 }
 async function showInvoiceText(id){let item=inbox.find(x=>x.id===id),plugin=attachmentPlugin();if(!item||!plugin)return;$("quickPartner").value=$("partner").value;$("quickNumber").value=$("number").value;$("quickAmount").value=$("amount").value;$("quickDue").value=$("due").value;$("ocrModal").classList.add("on");$("invoicePreview").removeAttribute("src");$("previewStatus").style.display="flex";$("previewStatus").textContent="Számla megnyitása…";previewScale=1;previewX=0;previewY=0;previewTransform();try{let jobs=[plugin.getPreview({fileName:item.file.fileName,mimeType:item.file.mimeType||""}),(item.ocrText&&item.file.mimeType!=="application/pdf")?Promise.resolve({text:item.ocrText}):plugin.recognizeText({fileName:item.file.fileName,mimeType:item.file.mimeType||""})],results=await Promise.all(jobs),preview=results[0],text=(results[1].text||"").trim();$("invoicePreview").src=preview.dataUrl;$("invoicePreview").onload=()=>{let box=$("previewWrap"),img=$("invoicePreview");previewScale=Math.min(box.clientWidth/img.naturalWidth,box.clientHeight/img.naturalHeight);previewX=(box.clientWidth-img.naturalWidth*previewScale)/2;previewY=0;previewTransform();$("previewStatus").style.display="none"};if(text&&text!==item.ocrText){item.ocrText=text;saveInbox()}let found=detectFourFields(text);if(!$("quickPartner").value&&found.partner)$("quickPartner").value=found.partner;if(!$("quickNumber").value&&found.number)$("quickNumber").value=found.number;if(!$("quickAmount").value&&found.amount)$("quickAmount").value=found.amount;if(!$("quickDue").value&&found.due)$("quickDue").value=found.due}catch(error){$("previewStatus").textContent="A számla előnézete nem nyitható meg."}}
